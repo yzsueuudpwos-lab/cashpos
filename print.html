@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>58mm 熱感紙出單｜宇智速夜市找零 POS</title>
+  <style>
+    @page { size: 58mm auto; margin: 0; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      background: #F4F2EC;
+      color: #1A1918;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      max-width: 360px;
+      width: 100%;
+    }
+    .btn {
+      min-height: 48px;
+      padding: 10px 20px;
+      border-radius: 999px;
+      border: none;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: #E0691F; color: #fff; flex: 1; }
+    .btn-ghost { background: #E5E2D9; color: #222; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .paper {
+      width: 58mm;
+      background: #fff;
+      padding: 4mm 3.5mm 6mm;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.12);
+      border-radius: 4px;
+      color: #000;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .center { text-align: center; }
+    .shop { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
+    .sub { font-size: 10px; color: #444; }
+    .dash { border-top: 1px dashed #000; margin: 6px 0; }
+    .ticket-box {
+      border: 2px solid #000;
+      padding: 4px 0;
+      margin: 6px 0;
+      text-align: center;
+    }
+    .ticket-label { font-size: 11px; font-weight: 700; }
+    .ticket-no { font-size: 32px; font-weight: 900; letter-spacing: 2px; line-height: 1.1; }
+    .row { display: flex; justify-content: space-between; gap: 6px; }
+    .item-name { font-weight: 700; }
+    .item-note { font-size: 10px; color: #333; padding-left: 8px; margin-bottom: 3px; }
+    .total-row { font-size: 15px; font-weight: 900; }
+    .meta { font-size: 10px; color: #333; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar { display: none !important; }
+      .paper { box-shadow: none; border-radius: 0; width: 58mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="btnPrint" class="btn btn-primary" type="button">🖨️ 列印 58mm 出單（芯燁 Q90EC）</button>
+    <button class="btn btn-ghost" type="button" onclick="window.close(); history.back();">返回</button>
+  </div>
+  <div id="receipt" class="paper">載入訂單中…</div>
+  <script>
+    (function () {
+      let order = null;
+      try {
+        const raw = localStorage.getItem('yzsu_cashpos_print_order');
+        if (raw) order = JSON.parse(raw);
+      } catch (e) {}
+
+      const el = document.getElementById('receipt');
+      if (!order) {
+        el.innerHTML = '<div class="center"><b>找不到出單資料</b><br><span class="sub">請從點餐系統或老闆後台點擊出單</span></div>';
+        return;
+      }
+
+      const payMap = {
+        cash: '現金自動找零',
+        linepay: 'LINE Pay',
+        jkopay: '街口支付',
+        bank: '銀行轉帳'
+      };
+      const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+      const itemsHtml = (order.items || []).map((it) => {
+        const sub = it.price * it.qty;
+        return '<div class="row"><span class="item-name">' + esc(it.name) + ' x' + it.qty + '</span><span>$' + sub + '</span></div>' +
+          (it.note ? '<div class="item-note">備註：' + esc(it.note) + '</div>' : '');
+      }).join('');
+
+      let changeHtml = '';
+      if (order.paymentMethod === 'cash') {
+        const bd = order.changeBreakdown || {};
+        const bdText = Object.keys(bd).map(Number).sort((a,b)=>b-a).filter(d=>bd[d]>0).map(d => '$' + d + '×' + bd[d]).join('、');
+        changeHtml = '<div class="row"><span>投入金額</span><span>$' + (order.inserted || order.total) + '</span></div>' +
+          '<div class="row"><span>自動找零</span><span>$' + (order.change || 0) + '</span></div>' +
+          (bdText ? '<div class="meta">找零明細：' + esc(bdText) + '</div>' : '');
+      }
+
+      el.innerHTML =
+        '<div class="center">' +
+          '<div class="shop">' + esc(order.shopName || '夜市點餐自動找零') + '</div>' +
+          '<div class="sub">58mm 取餐憑證</div>' +
+        '</div>' +
+        '<div class="ticket-box">' +
+          '<div class="ticket-label">取餐號碼</div>' +
+          '<div class="ticket-no">' + esc(order.ticketNo) + '</div>' +
+        '</div>' +
+        '<div class="meta">時間：' + esc(order.timeStr || '') + '</div>' +
+        '<div class="meta">付款：' + esc(payMap[order.paymentMethod] || order.paymentMethod) + '</div>' +
+        '<div class="dash"></div>' +
+        itemsHtml +
+        '<div class="dash"></div>' +
+        '<div class="row total-row"><span>合計</span><span>NT$' + order.total + '</span></div>' +
+        changeHtml +
+        '<div class="dash"></div>' +
+        '<div class="center meta">做餐不碰錢・衛生安心吃<br>宇智速免費開源試用版</div>';
+
+      const btn = document.getElementById('btnPrint');
+      btn.addEventListener('click', function () {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = '列印中…';
+        window.print();
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = '🖨️ 列印 58mm 出單（芯燁 Q90EC）';
+        }, 1800);
+      });
+    })();
+  </script>
+</body>
+</html>

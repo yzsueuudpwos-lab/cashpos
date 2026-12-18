@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>宇智速｜夜市點餐自動找零系統（免費離線試用版）</title>
+  <meta name="description" content="做餐不碰錢！免商店、斷網可用的夜市自助點餐與自動找零系統，支援現金找零模擬、行動支付、58mm 出單與老闆密碼後台。">
+  <meta name="theme-color" content="#E0691F">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="夜市找零POS">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <img src="./icon.svg" alt="夜市找零POS" class="brand-logo">
+      <div>
+        <h1 class="brand-title">
+          <span id="shopNameTitle">阿明夜市鹽酥雞（範例）</span>
+          <span id="modeBadge" class="badge badge-brand">標準版・硬幣找零</span>
+        </h1>
+        <div id="shopSubtitle" class="brand-sub">現點現炸・做餐不碰錢・自動找零最衛生</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnTheme" class="chip-btn" type="button" aria-label="切換日間或夜市深色模式">🌙 夜市深色</button>
+      <button id="btnInstall" class="chip-btn" type="button">📲 安裝離線版</button>
+      <button id="btnOwner" class="chip-btn owner-btn" type="button">🔒 老闆後台</button>
+    </div>
+  </header>
+
+  <section id="bannerStack" class="banner-stack"></section>
+
+  <main class="pos-layout">
+    <section aria-label="自助點餐菜單">
+      <div id="categoryRow" class="cat-row"></div>
+      <div id="menuGrid" class="menu-grid"></div>
+    </section>
+
+    <aside class="cart-panel" aria-label="點餐明細與結帳">
+      <div class="cart-head">
+        <h2>🛒 點餐明細</h2>
+        <button id="btnClearCart" class="cart-clear-btn" type="button">清空</button>
+      </div>
+      <div id="cartList" class="cart-list"></div>
+      <div class="cart-summary">
+        <div class="total-line">
+          <span>應付總計</span>
+          <span id="cartTotal" class="total-amount">NT$0</span>
+        </div>
+        <div class="pay-cta-row">
+          <button id="btnPayCash" class="btn-cash" type="button" disabled>💵 現金自動找零結帳</button>
+          <button id="btnPayMobile" class="btn-mobile" type="button" disabled>📱 行動支付（LINE Pay / 街口）</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 手機直式底部結帳列（僅高頻結帳動作，非懸浮導覽列） -->
+  <div id="mobileCartBar" class="mobile-cart-bar">
+    <div>
+      <div style="font-size:12px;color:var(--muted);font-weight:700;">已選 <span id="mobileCartCount">0</span> 份</div>
+      <div id="mobileCartTotal" style="font-size:22px;font-weight:900;color:var(--brand);">NT$0</div>
+    </div>
+    <button id="btnOpenMobileCart" class="btn-cash" type="button" style="padding:0 22px;min-height:48px;font-size:16px;" disabled>前往結帳 →</button>
+  </div>
+
+  <footer class="site-footer">
+    宇智速免費開源試用版 v<span id="footerVersion">1.0.0</span>（離線 PWA 可用）｜
+    <a href="https://line.me/R/ti/p/@551nbgfj" target="_blank" rel="noopener">LINE 官方客服 @551nbgfj</a>
+  </footer>
+
+  <!-- 1. 品項客製彈窗 -->
+  <div id="optModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="optModalTitle">客製選擇</h3>
+        <button class="close-btn" type="button" data-close="optModal">✕</button>
+      </div>
+      <div id="optModalBody"></div>
+      <div class="field" style="margin-bottom:16px;">
+        <label for="optCustomNote">其他備註（選填）</label>
+        <input id="optCustomNote" type="text" maxlength="40" placeholder="例如：胡椒粉多一點、分開裝">
+      </div>
+      <button id="btnConfirmOpt" class="btn-cash" type="button" style="width:100%;">加入點餐清單</button>
+    </div>
+  </div>
+
+  <!-- 2. 手機購物車抽屜 -->
+  <div id="mobileCartModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🛒 確認點餐明細</h3>
+        <button class="close-btn" type="button" data-close="mobileCartModal">✕</button>
+      </div>
+      <div id="mobileCartList" class="cart-list" style="max-height:44vh;"></div>
+      <div class="cart-summary">
+        <div class="total-line">
+          <span>應付總計</span>
+          <span id="mobileSheetTotal" class="total-amount">NT$0</span>
+        </div>
+        <button id="btnMobilePayCash" class="btn-cash" type="button">💵 現金自動找零結帳</button>
+        <button id="btnMobilePayQr" class="btn-mobile" type="button">📱 行動支付（LINE Pay / 街口）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 現金自動找零結帳彈窗 -->
+  <div id="cashModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide" style="max-width:660px;">
+      <div class="modal-head">
+        <h3>💵 現金自動找零結帳</h3>
+        <button id="btnCashCancelTop" class="close-btn" type="button">✕</button>
+      </div>
+      <div id="cashCheckoutView">
+        <div class="cash-metrics">
+          <div class="metric-box due"><div class="k">應付金額</div><div id="cashDue" class="v">NT$0</div></div>
+          <div class="metric-box paid"><div class="k">已投入金額</div><div id="cashInserted" class="v">NT$0</div></div>
+          <div class="metric-box remain"><div id="cashRemainLabel" class="k">還差金額</div><div id="cashRemain" class="v">NT$0</div></div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <span id="cashDriverTag" class="badge badge-green">模擬找零機就緒</span>
+          <span id="cashTierNote" style="font-size:13px;color:var(--muted);font-weight:700;"></span>
+        </div>
+        <div class="denom-section-title">請模擬投入紙鈔（點擊即投入）</div>
+        <div class="denom-grid">
+          <button class="denom-btn denom-bill" type="button" data-insert="1000"><span>NT$1000</span><span class="denom-sub">千元鈔</span></button>
+          <button class="denom-btn denom-bill d500" type="button" data-insert="500"><span>NT$500</span><span class="denom-sub">五百鈔</span></button>
+          <button class="denom-btn denom-bill d100" type="button" data-insert="100"><span>NT$100</span><span class="denom-sub">百元鈔</span></button>
+        </div>
+        <div class="denom-section-title">請模擬投入硬幣</div>
+        <div class="denom-grid">
+          <button class="denom-btn denom-coin" type="button" data-insert="50"><span>$50</span><span class="denom-sub">硬幣</span></button>
+          <button class="denom-btn denom-coin silver" type="button" data-insert="10"><span>$10</span><span class="denom-sub">硬幣</span></button>
+          <button class="denom-btn denom-coin silver" type="button" data-insert="5"><span>$5</span><span class="denom-sub">硬幣</span></button>
+          <button class="denom-btn denom-coin silver" type="button" data-insert="1"><span>$1</span><span class="denom-sub">硬幣</span></button>
+        </div>
+        <div id="dispenseStage" class="dispense-stage" style="display:none;">
+          <div id="dispenseTitle" style="font-weight:900;font-size:16px;">正在計算最佳找零組合…</div>
+          <div id="dispenseTokens" class="dispense-tokens"></div>
+        </div>
+        <div id="cashWarning" class="banner banner-busy" style="display:none;margin-top:12px;"></div>
+        <div style="display:flex;gap:10px;margin-top:16px;">
+          <button id="btnRefundCash" class="btn-sm danger" type="button" style="flex:1;">↩️ 退回已投金額並取消</button>
+        </div>
+      </div>
+
+      <!-- 結帳完成：大字取餐號碼牌 -->
+      <div id="ticketView" class="ticket-hero" style="display:none;">
+        <div class="badge badge-green" style="font-size:14px;padding:6px 14px;">✅ 結帳完成・請拿取找零與憑證</div>
+        <div style="margin-top:12px;font-size:16px;font-weight:800;color:var(--muted);">您的取餐號碼</div>
+        <div id="ticketBigNo" class="ticket-big-no">A001</div>
+        <div id="ticketSummary" style="font-size:15px;font-weight:700;margin-bottom:10px;"></div>
+        <div id="ticketChangeDetail" style="margin-bottom:16px;"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="btnPrintTicket" class="btn-mobile" type="button" style="flex:1;">🖨️ 列印 58mm 出單</button>
+          <button id="btnNextCustomer" class="btn-cash" type="button" style="flex:1;">下一位客人（<span id="autoCountdown">15</span>s）</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 行動支付彈窗 -->
+  <div id="mobilePayModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📱 行動支付結帳</h3>
+        <button class="close-btn" type="button" data-close="mobilePayModal">✕</button>
+      </div>
+      <div style="text-align:center;margin-bottom:12px;">
+        <span style="font-size:14px;color:var(--muted);font-weight:700;">應付金額</span>
+        <div id="mobilePayAmount" style="font-size:32px;font-weight:900;color:var(--brand);">NT$0</div>
+      </div>
+      <div class="qr-tabs">
+        <button class="qr-tab active" type="button" data-qr="linepay">LINE Pay</button>
+        <button class="qr-tab" type="button" data-qr="jkopay">街口支付</button>
+        <button class="qr-tab" type="button" data-qr="bank">銀行轉帳</button>
+      </div>
+      <div id="qrDisplayFrame" class="qr-frame"></div>
+      <button id="btnConfirmMobilePay" class="btn-cash" type="button" style="width:100%;margin-top:16px;">✅ 確認已收款・出取餐號</button>
+    </div>
+  </div>
+
+  <!-- 5. 老闆後台 PIN 登入彈窗 -->
+  <div id="pinModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:400px;text-align:center;">
+      <div class="modal-head">
+        <h3>🔒 老闆密碼後台</h3>
+        <button class="close-btn" type="button" data-close="pinModal">✕</button>
+      </div>
+      <div class="badge badge-brand" style="margin-bottom:6px;">試用預設密碼：1234</div>
+      <div id="pinError" style="color:var(--danger);font-size:13px;font-weight:800;min-height:20px;"></div>
+      <div id="pinDots" class="pin-dots">
+        <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+      </div>
+      <div id="pinGrid" class="pin-grid"></div>
+    </div>
+  </div>
+
+  <!-- 6. 老闆後台管理介面 -->
+  <div id="backendModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3>🛠️ 老闆管理後台</h3>
+        <button class="close-btn" type="button" data-close="backendModal">✕</button>
+      </div>
+      <div id="backendTabs" class="backend-tabs">
+        <button class="backend-tab active" type="button" data-btab="dashboard">📊 今日營業看板</button>
+        <button class="backend-tab" type="button" data-btab="cashbox">🪙 零錢庫存管家</button>
+        <button class="backend-tab" type="button" data-btab="menu">🍢 菜單與店鋪設定</button>
+        <button class="backend-tab" type="button" data-btab="qrs">📱 收款碼設定</button>
+        <button class="backend-tab" type="button" data-btab="system">💾 備份與 Wi-Fi 更新</button>
+      </div>
+      <div id="backendContent"></div>
+    </div>
+  </div>
+
+  <!-- 7. 加到主畫面／離線安裝教學彈窗 -->
+  <div id="installModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📲 安裝成離線 App（斷網也能用）</h3>
+        <button class="close-btn" type="button" data-close="installModal">✕</button>
+      </div>
+      <div id="installModalBody" style="font-size:15px;line-height:1.7;"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./db.js"></script>
+  <script src="./cashbox-hal.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
