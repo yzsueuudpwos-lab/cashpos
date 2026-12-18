@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="zh-Hant" data-theme="light">
+<html lang="zh-Hant" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>宇智速｜夜市點餐自動找零系統（免費離線試用版）</title>
   <meta name="description" content="做餐不碰錢！免商店、斷網可用的夜市自助點餐與自動找零系統，支援現金找零模擬、行動支付、58mm 出單與老闆密碼後台。">
-  <meta name="theme-color" content="#E0691F">
+  <meta name="theme-color" content="#14161C">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="夜市找零POS">
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./v2.css">
 </head>
 <body>
   <header class="topbar">
@@ -26,11 +27,20 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <button id="btnTheme" class="chip-btn" type="button" aria-label="切換日間或夜市深色模式">🌙 夜市深色</button>
+      <button id="btnTheme" class="chip-btn" type="button" aria-label="切換日間或夜市深色模式">☀️ 日間明亮</button>
       <button id="btnInstall" class="chip-btn" type="button">📲 安裝離線版</button>
       <button id="btnOwner" class="chip-btn owner-btn" type="button">🔒 老闆後台</button>
     </div>
   </header>
+
+  <!-- v2：AI 收銀助手動態狀態膠囊 -->
+  <div class="ai-strip" aria-live="polite">
+    <div id="aiCapsule" class="ai-capsule" data-state="idle">
+      <span class="ai-orb" aria-hidden="true"><span class="ai-wave"><i></i><i></i><i></i><i></i></span></span>
+      <span class="ai-tag">AI 收銀助手</span>
+      <span id="aiText" class="ai-text">AI 收銀員待命中，歡迎直接點餐</span>
+    </div>
+  </div>
 
   <section id="bannerStack" class="banner-stack"></section>
 
@@ -42,7 +52,7 @@
 
     <aside class="cart-panel" aria-label="點餐明細與結帳">
       <div class="cart-head">
-        <h2>🛒 點餐明細</h2>
+        <h2>🛒 點餐明細<span id="cartCountBadge" class="cart-count-badge">0</span></h2>
         <button id="btnClearCart" class="cart-clear-btn" type="button">清空</button>
       </div>
       <div id="cartList" class="cart-list"></div>
@@ -52,7 +62,7 @@
           <span id="cartTotal" class="total-amount">NT$0</span>
         </div>
         <div class="pay-cta-row">
-          <button id="btnPayCash" class="btn-cash" type="button" disabled>💵 現金自動找零結帳</button>
+          <button id="btnPayCash" class="btn-cash beam-host" type="button" disabled><span class="beam" aria-hidden="true"></span><span class="cta-main">💳 結帳付錢</span><span class="cta-sub">💵 現金自動找零</span></button>
           <button id="btnPayMobile" class="btn-mobile" type="button" disabled>📱 行動支付（LINE Pay / 街口）</button>
         </div>
       </div>
@@ -65,11 +75,11 @@
       <div style="font-size:12px;color:var(--muted);font-weight:700;">已選 <span id="mobileCartCount">0</span> 份</div>
       <div id="mobileCartTotal" style="font-size:22px;font-weight:900;color:var(--brand);">NT$0</div>
     </div>
-    <button id="btnOpenMobileCart" class="btn-cash" type="button" style="padding:0 22px;min-height:48px;font-size:16px;" disabled>前往結帳 →</button>
+    <button id="btnOpenMobileCart" class="btn-cash beam-host" type="button" style="padding:0 22px;min-height:48px;font-size:16px;" disabled><span class="beam" aria-hidden="true"></span>🛒 結帳付錢 →</button>
   </div>
 
   <footer class="site-footer">
-    宇智速免費開源試用版 v<span id="footerVersion">1.0.0</span>（離線 PWA 可用）｜
+    宇智速免費開源試用版 v<span id="footerVersion">2.0.0</span>（離線 PWA 可用）｜
     <a href="https://line.me/R/ti/p/@551nbgfj" target="_blank" rel="noopener">LINE 官方客服 @551nbgfj</a>
   </footer>
 
@@ -85,7 +95,11 @@
         <label for="optCustomNote">其他備註（選填）</label>
         <input id="optCustomNote" type="text" maxlength="40" placeholder="例如：胡椒粉多一點、分開裝">
       </div>
-      <button id="btnConfirmOpt" class="btn-cash" type="button" style="width:100%;">加入點餐清單</button>
+      <div class="opt-subtotal-row">
+        <span>小計</span>
+        <span id="optSubtotal" class="opt-subtotal">NT$0</span>
+      </div>
+      <button id="btnConfirmOpt" class="btn-cash beam-host" type="button" style="width:100%;"><span class="beam" aria-hidden="true"></span>🛒 加入購物車</button>
     </div>
   </div>
 
@@ -102,7 +116,7 @@
           <span>應付總計</span>
           <span id="mobileSheetTotal" class="total-amount">NT$0</span>
         </div>
-        <button id="btnMobilePayCash" class="btn-cash" type="button">💵 現金自動找零結帳</button>
+        <button id="btnMobilePayCash" class="btn-cash beam-host" type="button"><span class="beam" aria-hidden="true"></span>💳 結帳付錢・💵 現金自動找零</button>
         <button id="btnMobilePayQr" class="btn-mobile" type="button">📱 行動支付（LINE Pay / 街口）</button>
       </div>
     </div>
@@ -115,7 +129,15 @@
         <h3>💵 現金自動找零結帳</h3>
         <button id="btnCashCancelTop" class="close-btn" type="button">✕</button>
       </div>
-      <div id="cashCheckoutView">
+      <div id="cashCheckoutView" class="cash-stage beam-host">
+        <span class="beam" aria-hidden="true"></span>
+        <div class="scan-beam" aria-hidden="true"></div>
+        <ol id="cashSteps" class="cash-steps" aria-label="AI 找零流程">
+          <li data-step="1"><span class="step-dot">1</span><span>辨識現金</span></li>
+          <li data-step="2"><span class="step-dot">2</span><span>AI 算出最省零錢組合</span></li>
+          <li data-step="3"><span class="step-dot">3</span><span>自動退幣中</span></li>
+          <li data-step="4"><span class="step-dot">4</span><span>出單完成</span></li>
+        </ol>
         <div class="cash-metrics">
           <div class="metric-box due"><div class="k">應付金額</div><div id="cashDue" class="v">NT$0</div></div>
           <div class="metric-box paid"><div class="k">已投入金額</div><div id="cashInserted" class="v">NT$0</div></div>
@@ -208,7 +230,7 @@
         <button class="close-btn" type="button" data-close="backendModal">✕</button>
       </div>
       <div id="backendTabs" class="backend-tabs">
-        <button class="backend-tab active" type="button" data-btab="dashboard">📊 今日營業看板</button>
+        <button class="backend-tab active" type="button" data-btab="dashboard">📊 收攤日結與現金對帳</button>
         <button class="backend-tab" type="button" data-btab="cashbox">🪙 零錢庫存管家</button>
         <button class="backend-tab" type="button" data-btab="menu">🍢 菜單與店鋪設定</button>
         <button class="backend-tab" type="button" data-btab="qrs">📱 收款碼設定</button>

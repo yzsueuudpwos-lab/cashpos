@@ -5,7 +5,7 @@
   const DB_NAME = 'yzsu_cashpos_db';
   const DB_VERSION = 1;
   const STORE_KV = 'kv';
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '2.0.0';
 
   const DEFAULT_SHOP_CONFIG = {
     shopName: '阿明夜市鹽酥雞（範例）',
@@ -15,7 +15,8 @@
     busyDelayMin: 0,           // 0 或 10（爆單延後 +10 分鐘）
     machineTier: 'standard',   // 'standard' (僅退硬幣 50/10/5/1) | 'flagship' (含百鈔 100＋硬幣)
     hardwareDriver: 'simulation', // 'simulation' | 'usb_serial'
-    theme: 'light',            // 'light' (暖白日間) | 'dark' (深色夜市)
+    theme: 'dark',             // 預設夜市深色玻璃；'light' 為日間明亮模式
+    themeV2: false,            // v2.0.0 首次升級時切到深色一次（之後尊重使用者選擇）
     ticketPrefix: 'A',
     ticketSeq: 0,
     ticketDate: '',
@@ -41,9 +42,11 @@
       emoji: '🍗',
       desc: '去骨雞腿肉現炸酥脆、九層塔香氣十足',
       options: [
-        { group: '辣度', choices: ['不辣', '小辣', '中辣', '大辣'], default: '小辣' },
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣', '中辣', '大辣'], default: '小辣' },
         { group: '蒜頭', choices: ['要蒜', '不要蒜'], default: '要蒜' },
-        { group: '九層塔', choices: ['要九層塔', '不要九層塔'], default: '要九層塔' }
+        { group: '九層塔', choices: ['要九層塔', '不要九層塔'], default: '要九層塔' },
+        { group: '加料', type: 'multi', choices: [{ label: '加起司', price: 15 }, { label: '加蛋', price: 15 }, { label: '加蒜酥', price: 10 }] },
+        { group: '份量', type: 'single', required: true, choices: ['一般', { label: '大份', price: 20 }], default: '一般' }
       ],
       soldOut: false,
       image: ''
@@ -56,8 +59,9 @@
       emoji: '🍢',
       desc: '手工魚漿外酥內 Q，夜市必點',
       options: [
-        { group: '辣度', choices: ['不辣', '小辣', '中辣'], default: '不辣' },
-        { group: '蒜頭', choices: ['要蒜', '不要蒜'], default: '要蒜' }
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣', '中辣'], default: '不辣' },
+        { group: '蒜頭', choices: ['要蒜', '不要蒜'], default: '要蒜' },
+        { group: '加料', type: 'multi', choices: [{ label: '加起司', price: 15 }, { label: '加蛋', price: 15 }, { label: '加蒜酥', price: 10 }] }
       ],
       soldOut: false,
       image: ''
@@ -70,8 +74,9 @@
       emoji: '🦑',
       desc: '整尾深海魷魚鮮甜彈牙',
       options: [
-        { group: '辣度', choices: ['不辣', '小辣', '中辣', '大辣'], default: '小辣' },
-        { group: '切法', choices: ['切小塊', '不切'], default: '切小塊' }
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣', '中辣', '大辣'], default: '小辣' },
+        { group: '切法', choices: ['切小塊', '不切'], default: '切小塊' },
+        { group: '加料', type: 'multi', choices: [{ label: '加起司', price: 15 }, { label: '加蛋', price: 15 }, { label: '加蒜酥', price: 10 }] }
       ],
       soldOut: false,
       image: ''
@@ -84,8 +89,10 @@
       emoji: '🥩',
       desc: '先炸後刷獨門蜜汁醬炭烤',
       options: [
-        { group: '辣度', choices: ['不辣', '小辣', '中辣'], default: '不辣' },
-        { group: '切法', choices: ['不切（鎖住肉汁）', '要切'], default: '不切（鎖住肉汁）' }
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣', '中辣', '大辣'], default: '小辣' },
+        { group: '切法', choices: ['不切（鎖住肉汁）', '要切'], default: '不切（鎖住肉汁）' },
+        { group: '加料', type: 'multi', choices: [{ label: '加起司', price: 15 }, { label: '加蛋', price: 15 }, { label: '加蒜酥', price: 10 }] },
+        { group: '份量', type: 'single', required: true, choices: ['一般', { label: '大份', price: 20 }], default: '一般' }
       ],
       soldOut: false,
       image: ''
@@ -99,7 +106,8 @@
       desc: '炭烤糯米腸夾現烤香腸，配酸菜與蒜片',
       options: [
         { group: '口味', choices: ['原味', '蒜味', '黑胡椒', '芥末'], default: '原味' },
-        { group: '辣度', choices: ['不辣', '小辣', '中辣'], default: '不辣' }
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣', '中辣'], default: '不辣' },
+        { group: '加料', type: 'multi', choices: [{ label: '加蛋', price: 15 }, { label: '加起司', price: 15 }] }
       ],
       soldOut: false,
       image: ''
@@ -112,7 +120,9 @@
       emoji: '🍡',
       desc: '軟糯扎實，撒胡椒鹽或刷醬都好吃',
       options: [
-        { group: '辣度', choices: ['不辣', '小辣'], default: '不辣' }
+        { group: '辣度', type: 'single', required: true, choices: ['不辣', '小辣'], default: '不辣' },
+        { group: '調味', choices: ['胡椒鹽', '甜辣醬', '醬油膏'], default: '胡椒鹽' },
+        { group: '加料', type: 'multi', choices: [{ label: '加蒜酥', price: 10 }, { label: '加花生粉', price: 10 }] }
       ],
       soldOut: false,
       image: ''
@@ -125,8 +135,10 @@
       emoji: '🧋',
       desc: '手炒黑糖珍珠配濃醇鮮奶',
       options: [
-        { group: '甜度', choices: ['無糖', '微糖', '半糖', '正常甜'], default: '微糖' },
-        { group: '冰塊', choices: ['去冰', '微冰', '正常冰'], default: '微冰' }
+        { group: '甜度', type: 'single', required: true, choices: ['無糖', '微糖', '半糖', '正常甜'], default: '微糖' },
+        { group: '冰塊', type: 'single', required: true, choices: ['去冰', '微冰', '正常冰'], default: '微冰' },
+        { group: '加料', type: 'multi', choices: [{ label: '加珍珠', price: 10 }, { label: '加椰果', price: 10 }, { label: '加布丁', price: 15 }] },
+        { group: '份量', type: 'single', required: true, choices: ['一般', { label: '大杯', price: 15 }], default: '一般' }
       ],
       soldOut: false,
       image: ''
@@ -139,7 +151,10 @@
       emoji: '🍋',
       desc: '屏東新鮮檸檬搭古法熬煮冬瓜茶，解膩首選',
       options: [
-        { group: '冰塊', choices: ['去冰', '微冰', '正常冰'], default: '微冰' }
+        { group: '冰塊', type: 'single', required: true, choices: ['去冰', '微冰', '正常冰'], default: '微冰' },
+        { group: '甜度', choices: ['正常甜', '少糖'], default: '正常甜' },
+        { group: '加料', type: 'multi', choices: [{ label: '加愛玉', price: 10 }, { label: '加寒天', price: 10 }] },
+        { group: '份量', type: 'single', required: true, choices: ['一般', { label: '大杯', price: 15 }], default: '一般' }
       ],
       soldOut: false,
       image: ''
@@ -234,7 +249,7 @@
       kvGet('paymentQRs'),
       kvGet('lastOrder')
     ]);
-    return {
+    const result = {
       shopConfig: Object.assign({}, DEFAULT_SHOP_CONFIG, shopConfig || {}),
       menuItems: Array.isArray(menuItems) && menuItems.length ? menuItems : JSON.parse(JSON.stringify(DEFAULT_MENU_ITEMS)),
       orders: Array.isArray(orders) ? orders : [],
@@ -242,6 +257,8 @@
       paymentQRs: Object.assign({}, DEFAULT_PAYMENT_QRS, paymentQRs || {}),
       lastOrder: lastOrder || null
     };
+    try { await migrateV2(result, shopConfig); } catch (e) {}
+    return result;
   }
 
   async function saveShopConfig(cfg) { await kvSet('shopConfig', cfg); }
@@ -305,6 +322,41 @@
     return '﻿' + [header.join(','), ...rows].join('\n');
   }
 
+
+  /* v2.0.0：舊版範例菜單（仍是範例資料）自動補上「加料／份量」客製群組，不覆蓋老闆自訂內容 */
+  async function migrateV2(result, rawShop) {
+    const cfg = result.shopConfig;
+    let cfgChanged = false;
+    if (!cfg.themeV2) {
+      cfg.themeV2 = true;
+      if (!rawShop || rawShop.theme === undefined || rawShop.theme === 'light') cfg.theme = 'dark';
+      cfgChanged = true;
+    }
+    let menuChanged = false;
+    if (cfg.isSampleData !== false) {
+      result.menuItems.forEach((m) => {
+        const def = DEFAULT_MENU_ITEMS.find((d) => d.id === m.id);
+        if (!def || !Array.isArray(m.options)) return;
+        const names = m.options.map((g) => g && g.group);
+        def.options.forEach((g) => {
+          if ((g.group === '加料' || g.group === '份量' || g.group === '調味') && !names.includes(g.group)) {
+            m.options.push(JSON.parse(JSON.stringify(g)));
+            menuChanged = true;
+          }
+        });
+        const spice = m.options.find((g) => g && g.group === '辣度');
+        const dspice = def.options.find((g) => g.group === '辣度');
+        if (spice && dspice && spice.type === undefined && dspice.required) {
+          spice.type = 'single';
+          spice.required = true;
+        }
+      });
+    }
+    if (menuChanged) await kvSet('menuItems', result.menuItems);
+    if (cfgChanged) await kvSet('shopConfig', cfg);
+    return result;
+  }
+
   W.CashPosDB = {
     APP_VERSION,
     DEFAULT_SHOP_CONFIG,
@@ -312,6 +364,7 @@
     DEFAULT_MENU_ITEMS,
     todayStr,
     loadAll,
+    migrateV2,
     saveShopConfig,
     saveMenuItems,
     saveOrders,

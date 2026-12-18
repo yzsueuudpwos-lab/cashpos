@@ -18,6 +18,9 @@
     editingMenuId: null,
     selectedItemForOpt: null,
     selectedOpts: {},
+    draftOptions: null,
+    draftForId: null,
+    shownTotals: {},
     cashSession: null,
     activeQrTab: 'linepay',
     pinBuffer: '',
@@ -74,6 +77,104 @@
     return prefix + String(state.shopConfig.ticketSeq).padStart(3, '0');
   }
 
+  /* --- v2 helpers：客製選項正規化（相容舊版字串選項） --- */
+  function normChoice(c) {
+    if (c && typeof c === 'object') return { label: String(c.label == null ? '' : c.label), price: Math.max(0, Math.round(Number(c.price) || 0)) };
+    return { label: String(c == null ? '' : c), price: 0 };
+  }
+  function normGroups(item) {
+    return ((item && item.options) || []).filter((g) => g && g.group).map((g) => {
+      const multi = g.type === 'multi';
+      return {
+        group: String(g.group),
+        multi,
+        required: multi ? false : (g.required !== false),
+        choices: (g.choices || []).map(normChoice).filter((c) => c.label),
+        default: g.default
+      };
+    }).filter((g) => g.choices.length);
+  }
+  function itemHasPaidOptions(item) {
+    return normGroups(item).some((g) => g.choices.some((c) => c.price > 0));
+  }
+
+  /* --- v2：AI 收銀助手狀態膠囊 --- */
+  let aiIdleTimer = null;
+  function setAI(text, mode, autoIdleMs) {
+    const cap = $('aiCapsule');
+    const el = $('aiText');
+    if (!cap || !el) return;
+    cap.dataset.state = mode || 'idle';
+    if (el.textContent !== text) {
+      el.textContent = text;
+      el.classList.remove('swap');
+      void el.offsetWidth;
+      el.classList.add('swap');
+    }
+    clearTimeout(aiIdleTimer);
+    if (autoIdleMs) aiIdleTimer = setTimeout(() => setAI('AI 收銀員待命中，歡迎直接點餐', 'idle'), autoIdleMs);
+  }
+  function shortName(name) {
+    return String(name || '').replace(/（範例）|\(範例\)/g, '');
+  }
+
+  /* --- v2：金額 Count-Up 滾動跳字 --- */
+  const reduceMotion = W.matchMedia && W.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function countUpMoney(el, to) {
+    if (!el) return;
+    const from = Number(el.dataset.val || 0);
+    el.dataset.val = String(to);
+    if (from === to || reduceMotion || !W.requestAnimationFrame) { el.textContent = fmtMoney(to); return; }
+    const start = performance.now();
+    const dur = 200;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      el.textContent = fmtMoney(Math.round(from + (to - from) * eased));
+      if (t < 1 && Number(el.dataset.val) === to) W.requestAnimationFrame(step);
+      else if (t >= 1) el.textContent = fmtMoney(to);
+    };
+    W.requestAnimationFrame(step);
+  }
+
+  function bumpBadge() {
+    ['cartCountBadge', 'mobileCartCount'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.classList.remove('bump');
+      void el.offsetWidth;
+      el.classList.add('bump');
+    });
+  }
+
+  /* --- v2：菜色大圖（老闆沒上傳照片時，顯示原創插畫風大圖） --- */
+  const ART_PALETTE = {
+    item_chicken: ['#7A3E12', '#D9822B'],
+    item_tempura: ['#8A4B12', '#E2A13A'],
+    item_squid: ['#6E3A1E', '#C97A3A'],
+    item_steak: ['#5A2410', '#B5532A'],
+    item_sausage: ['#6B2F1A', '#C46A3C'],
+    item_bloodcake: ['#4A2230', '#8E4A5A'],
+    item_boba: ['#3E2A1E', '#9C6B45'],
+    item_lemon: ['#5E5A12', '#C9B93A']
+  };
+  function artFor(item) {
+    const pal = ART_PALETTE[item.id] || ['#2A2F3D', '#4A5368'];
+    const gid = 'g_' + String(item.id).replace(/[^a-zA-Z0-9_]/g, '');
+    return '<svg class="art" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+      '<defs><radialGradient id="' + gid + '" cx="50%" cy="42%" r="70%">' +
+      '<stop offset="0" stop-color="' + pal[1] + '"/><stop offset="1" stop-color="' + pal[0] + '"/></radialGradient></defs>' +
+      '<rect width="320" height="180" fill="url(#' + gid + ')"/>' +
+      '<circle cx="160" cy="92" r="62" fill="rgba(255,255,255,0.10)"/>' +
+      '<circle cx="160" cy="92" r="50" fill="rgba(0,0,0,0.14)"/>' +
+      '<circle cx="40" cy="30" r="3" fill="rgba(255,255,255,0.35)"/><circle cx="280" cy="150" r="4" fill="rgba(255,255,255,0.25)"/>' +
+      '<circle cx="262" cy="34" r="2.5" fill="rgba(255,255,255,0.3)"/><circle cx="58" cy="146" r="2.5" fill="rgba(255,255,255,0.3)"/>' +
+      '</svg><span class="art-emoji">' + esc(item.emoji || '🍢') + '</span>';
+  }
+  function thumbHtml(item) {
+    return item.image ? '<img src="' + esc(item.image) + '" alt="' + esc(item.name) + '">' : artFor(item);
+  }
+
   /* --- Button-origin Modal Control --- */
   D.addEventListener('pointerdown', (e) => {
     const btn = e.target && e.target.closest ? e.target.closest('button,a') : null;
@@ -114,7 +215,7 @@
     const theme = state.shopConfig.theme === 'dark' ? 'dark' : 'light';
     D.documentElement.setAttribute('data-theme', theme);
     const btn = $('btnTheme');
-    if (btn) btn.textContent = theme === 'dark' ? '☀️ 暖白日間' : '🌙 夜市深色';
+    if (btn) btn.textContent = theme === 'dark' ? '☀️ 日間明亮' : '🌙 夜市深色';
   }
 
   /* --- Header & Banners --- */
@@ -167,14 +268,21 @@
       return;
     }
 
-    $('menuGrid').innerHTML = list.map((it) => {
-      const thumb = it.image
-        ? '<img src="' + esc(it.image) + '" alt="' + esc(it.name) + '">'
-        : '<span>' + esc(it.emoji || '🍢') + '</span>';
-      const soldOverlay = it.soldOut ? '<div class="sold-tag">今日售完</div>' : '';
-      return '<article class="menu-card' + (it.soldOut ? ' sold-out' : '') + '">' +
-        '<div class="menu-thumb">' + thumb + soldOverlay + '</div>' +
+    $('menuGrid').innerHTML = list.map((it, idx) => {
+      const groups = normGroups(it);
+      const tags = [];
+      const spice = groups.find((g) => g.group === '辣度');
+      if (spice) tags.push('<span class="menu-tag hot">🌶️ 可選辣度</span>');
+      const add = groups.find((g) => g.multi);
+      if (add) tags.push('<span class="menu-tag">＋' + esc(add.group) + '</span>');
+      if (groups.some((g) => g.group === '份量')) tags.push('<span class="menu-tag">份量可選</span>');
+      if (!tags.length && groups.length) tags.push('<span class="menu-tag">可客製</span>');
+      const soldOverlay = it.soldOut ? '<div class="sold-ribbon">今日售完</div>' : '';
+      return '<article class="menu-card' + (it.soldOut ? ' sold-out' : '') + '" data-add="' + esc(it.id) + '"' +
+        (it.soldOut ? ' aria-disabled="true"' : ' role="button" tabindex="0"') + ' aria-label="' + esc(it.name) + (it.soldOut ? '，今日售完' : '，點餐') + '" style="animation-delay:' + Math.min(idx, 8) * 30 + 'ms">' +
+        '<div class="menu-thumb">' + thumbHtml(it) + soldOverlay + '</div>' +
         '<div class="menu-name">' + esc(it.name) + '</div>' +
+        (tags.length ? '<div class="menu-tags">' + tags.join('') + '</div>' : '') +
         '<div class="menu-desc">' + esc(it.desc || '') + '</div>' +
         '<div class="menu-foot">' +
           '<span class="menu-price">$' + it.price + '</span>' +
@@ -194,7 +302,7 @@
     return state.cart.reduce((sum, it) => sum + it.qty, 0);
   }
 
-  function addToCart(item, note) {
+  function addToCart(item, note, unitPrice, mods) {
     const key = item.id + '::' + (note || '');
     const existing = state.cart.find((c) => c.key === key);
     if (existing) {
@@ -204,14 +312,25 @@
         key,
         id: item.id,
         name: item.name,
-        price: Number(item.price) || 0,
+        price: unitPrice != null ? Number(unitPrice) || 0 : (Number(item.price) || 0),
+        basePrice: Number(item.price) || 0,
         note: note || '',
+        mods: Array.isArray(mods) ? mods : null,
         qty: 1
       });
     }
     vibrate(12);
     renderCart();
+    bumpBadge();
+    const card = D.querySelector('.menu-card[data-add="' + CSS.escape(item.id) + '"]');
+    if (card) { card.classList.remove('just-added'); void card.offsetWidth; card.classList.add('just-added'); }
     showToast('已加入：' + item.name);
+    const brief = modsBrief(note);
+    setAI('已幫您加入' + shortName(item.name) + (brief ? '（' + brief + '）' : '') + '，購物車共 ' + cartCount() + ' 份', 'done', 6000);
+  }
+
+  function modsBrief(note) {
+    return String(note || '').split('／').filter(Boolean).slice(0, 2).map((x) => x.replace(/\s*\+NT\$\d+/, '')).join('、');
   }
 
   function updateCartQty(key, delta) {
@@ -226,20 +345,27 @@
     if (!state.cart.length) {
       return '<div class="cart-empty">尚未點餐<br><span style="font-size:13px;">點選左側品項即可加入</span></div>';
     }
-    return state.cart.map((c) =>
-      '<div class="cart-item">' +
+    return state.cart.map((c) => {
+      let modsHtml = '';
+      if (Array.isArray(c.mods) && c.mods.length) {
+        modsHtml = '<ul class="cart-mods">' + c.mods.map((m) => '<li' + (m.price > 0 ? ' class="paid"' : '') + '>' + esc(m.label) + (m.price > 0 ? ' +NT$' + m.price : '') + '</li>').join('') + '</ul>';
+      } else if (c.note) {
+        modsHtml = '<ul class="cart-mods">' + String(c.note).split('／').filter(Boolean).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+      }
+      const custom = c.note && Array.isArray(c.mods) && c.customNote ? '<div class="cart-item-note">備註：' + esc(c.customNote) + '</div>' : '';
+      return '<div class="cart-item">' +
         '<div class="cart-item-info">' +
           '<div class="cart-item-name">' + esc(c.name) + '</div>' +
-          (c.note ? '<div class="cart-item-note">' + esc(c.note) + '</div>' : '') +
-          '<div class="cart-item-price">' + fmtMoney(c.price * c.qty) + '</div>' +
+          modsHtml + custom +
+          '<div class="cart-item-price">' + fmtMoney(c.price * c.qty) + (c.qty > 1 ? ' <span style="font-weight:700;color:var(--muted);font-size:12px;">（單價 ' + fmtMoney(c.price) + '）</span>' : '') + '</div>' +
         '</div>' +
         '<div class="qty-box">' +
           '<button class="qty-btn" type="button" data-qty-minus="' + esc(c.key) + '">−</button>' +
           '<span class="qty-num">' + c.qty + '</span>' +
           '<button class="qty-btn" type="button" data-qty-plus="' + esc(c.key) + '">＋</button>' +
         '</div>' +
-      '</div>'
-    ).join('');
+      '</div>';
+    }).join('');
   }
 
   function renderCart() {
@@ -247,50 +373,120 @@
     const total = cartTotal();
     const count = cartCount();
     $('cartList').innerHTML = html;
-    $('cartTotal').textContent = fmtMoney(total);
+    countUpMoney($('cartTotal'), total);
     $('btnPayCash').disabled = count === 0;
     $('btnPayMobile').disabled = count === 0;
 
     $('mobileCartCount').textContent = String(count);
-    $('mobileCartTotal').textContent = fmtMoney(total);
+    if ($('cartCountBadge')) $('cartCountBadge').textContent = String(count);
+    countUpMoney($('mobileCartTotal'), total);
     $('btnOpenMobileCart').disabled = count === 0;
     $('mobileCartList').innerHTML = html;
-    $('mobileSheetTotal').textContent = fmtMoney(total);
+    countUpMoney($('mobileSheetTotal'), total);
     $('btnMobilePayCash').disabled = count === 0;
     $('btnMobilePayQr').disabled = count === 0;
   }
 
-  /* --- Option Modal --- */
+  /* --- Option Modal（v2：必選／可複選大按鈕＋加價＋即時小計） --- */
   function openOptionModal(item) {
-    if (!item.options || !item.options.length) {
+    if (item.soldOut) return;
+    const groups = normGroups(item);
+    if (!groups.length) {
       addToCart(item, '');
       return;
     }
     state.selectedItemForOpt = item;
     state.selectedOpts = {};
-    item.options.forEach((g) => {
-      state.selectedOpts[g.group] = g.default || g.choices[0] || '';
+    groups.forEach((g) => {
+      if (g.multi) {
+        state.selectedOpts[g.group] = [];
+      } else {
+        const labels = g.choices.map((c) => c.label);
+        const d = g.default && typeof g.default === 'object' ? g.default.label : g.default;
+        state.selectedOpts[g.group] = (d && labels.includes(d)) ? d : labels[0];
+      }
     });
-    $('optModalTitle').textContent = item.name + '（$' + item.price + '）';
+    $('optModalTitle').textContent = '客製選擇';
     $('optCustomNote').value = '';
     renderOptGroups();
+    setAI('請幫「' + shortName(item.name) + '」選擇口味與加料', 'working');
     openModal('optModal');
+  }
+
+  function optUnitPrice() {
+    const item = state.selectedItemForOpt;
+    if (!item) return 0;
+    let extra = 0;
+    normGroups(item).forEach((g) => {
+      const sel = state.selectedOpts[g.group];
+      if (g.multi) {
+        (sel || []).forEach((lbl) => { const c = g.choices.find((x) => x.label === lbl); if (c) extra += c.price; });
+      } else {
+        const c = g.choices.find((x) => x.label === sel); if (c) extra += c.price;
+      }
+    });
+    return (Number(item.price) || 0) + extra;
   }
 
   function renderOptGroups() {
     const item = state.selectedItemForOpt;
     if (!item) return;
-    $('optModalBody').innerHTML = item.options.map((g) => {
+    const groups = normGroups(item);
+    const hero = '<div class="opt-hero">' +
+      '<div class="opt-hero-thumb">' + thumbHtml(item) + '</div>' +
+      '<div><div class="opt-hero-name">' + esc(item.name) + '</div>' +
+      '<div class="opt-hero-price">基本價 ' + fmtMoney(item.price) + '</div>' +
+      (item.desc ? '<div style="font-size:13px;color:var(--muted);">' + esc(item.desc) + '</div>' : '') +
+      '</div></div>';
+    $('optModalBody').innerHTML = hero + groups.map((g) => {
       const cur = state.selectedOpts[g.group];
+      const tag = g.multi ? '<span class="opt-opt">可複選・可不選</span>' : (g.required ? '<span class="opt-req">必選（擇 1）</span>' : '<span class="opt-opt">擇 1</span>');
       return '<div class="opt-group">' +
-        '<div class="opt-label">' + esc(g.group) + '</div>' +
+        '<div class="opt-label">' + esc(g.group) + tag + '</div>' +
         '<div class="opt-pills">' +
-          g.choices.map((ch) =>
-            '<button class="opt-pill' + (ch === cur ? ' selected' : '') + '" type="button" data-optgroup="' + esc(g.group) + '" data-optval="' + esc(ch) + '">' + esc(ch) + '</button>'
-          ).join('') +
+          g.choices.map((ch) => {
+            const on = g.multi ? (cur || []).includes(ch.label) : ch.label === cur;
+            return '<button class="opt-pill' + (on ? ' selected' : '') + '" type="button" aria-pressed="' + on + '" data-optgroup="' + esc(g.group) + '" data-optval="' + esc(ch.label) + '" data-optmulti="' + (g.multi ? '1' : '0') + '">' +
+              '<span>' + esc(ch.label) + '</span>' +
+              (ch.price > 0 ? '<span class="opt-add">+NT$' + ch.price + '</span>' : '') +
+            '</button>';
+          }).join('') +
         '</div>' +
       '</div>';
     }).join('');
+    countUpMoney($('optSubtotal'), optUnitPrice());
+  }
+
+  function collectOptSelection() {
+    const item = state.selectedItemForOpt;
+    const mods = [];
+    normGroups(item).forEach((g) => {
+      const sel = state.selectedOpts[g.group];
+      if (g.multi) {
+        (sel || []).forEach((lbl) => { const c = g.choices.find((x) => x.label === lbl); if (c) mods.push({ group: g.group, label: c.label, price: c.price }); });
+      } else if (sel) {
+        const c = g.choices.find((x) => x.label === sel);
+        if (c) mods.push({ group: g.group, label: c.label, price: c.price });
+      }
+    });
+    return mods;
+  }
+
+  /* --- v2：投鈔找零舞台分步亮燈 --- */
+  function setCashStep(n) {
+    const steps = $('cashSteps');
+    if (!steps) return;
+    steps.querySelectorAll('li').forEach((li) => {
+      const k = Number(li.dataset.step);
+      li.classList.toggle('done', k < n);
+      li.classList.toggle('active', k === n);
+      const dot = li.querySelector('.step-dot');
+      if (dot) dot.textContent = k < n ? '✓' : String(k);
+    });
+  }
+  function setScanning(on) {
+    const v = $('cashCheckoutView');
+    if (v) v.classList.toggle('scanning', !!on);
   }
 
   /* --- Cash Auto-Change Checkout --- */
@@ -321,6 +517,9 @@
       : '標準版：僅退 50/10/5/1 硬幣';
 
     updateCashMetrics();
+    setCashStep(1);
+    setScanning(true);
+    setAI('AI 收銀員準備收款：應付 ' + fmtMoney(total) + '，請投入現金', 'working');
     openModal('cashModal');
   }
 
@@ -346,6 +545,11 @@
     getDriver().onInsert(denom);
     vibrate(15);
     updateCashMetrics();
+    if (s.inserted < s.total) {
+      setAI('AI 已辨識 NT$' + denom + '，已投入 ' + fmtMoney(s.inserted) + '，還差 ' + fmtMoney(s.total - s.inserted), 'working');
+    } else {
+      setAI('AI 已辨識 NT$' + denom + '，正在辨識鈔票並計算最佳找零…', 'working');
+    }
     $('cashWarning').style.display = 'none';
 
     if (s.inserted >= s.total) {
@@ -363,6 +567,9 @@
     $('btnCashCancelTop').disabled = true;
 
     const changeDue = s.inserted - s.total;
+    setCashStep(2);
+    setAI('AI 正在辨識鈔票並計算最佳找零…', 'working');
+    await new Promise((r) => setTimeout(r, reduceMotion ? 0 : 520));
     const plan = HAL.calculateOptimalChange(changeDue, state.cashboxInventory, state.shopConfig.machineTier);
 
     if (!plan.ok) {
@@ -370,6 +577,8 @@
       vibrate([40, 60, 40]);
       $('cashWarning').style.display = 'flex';
       $('cashWarning').innerHTML = '<span>⚠️ 機內零錢不足（短缺 ' + fmtMoney(plan.shortage) + '），無法完成自動找零！請按下方退幣並改用行動支付，或通知老闆補幣。</span>';
+      setAI('AI 偵測到機內零錢不足，請通知老闆補幣或改用行動支付', 'warn');
+      setScanning(false);
       s.dispensing = false;
       state.busyLock = false;
       $('btnRefundCash').disabled = false;
@@ -380,11 +589,13 @@
     // Show dispense animation stage
     $('dispenseStage').style.display = '';
     $('dispenseTokens').innerHTML = '';
+    setCashStep(3);
     if (changeDue === 0) {
       $('dispenseTitle').textContent = '✅ 剛好免找零，正在產生取餐號碼…';
       audio.playSuccess();
       await new Promise((r) => setTimeout(r, 380));
     } else {
+      setAI('AI 算出最省零錢組合，自動退幣 ' + fmtMoney(changeDue) + ' 中…', 'working');
       $('dispenseTitle').textContent = '🪙 正在自動找零 ' + fmtMoney(changeDue) + (plan.usedFallback ? '（已自動改用其他面額補足）' : '') + '…';
       await getDriver().dispense(plan.breakdown, (denom, count) => {
         const chip = D.createElement('span');
@@ -405,6 +616,9 @@
     const order = await finalizeOrder('cash', s.inserted, changeDue, plan.breakdown);
     s.completedOrder = order;
     state.busyLock = false;
+    setCashStep(5);
+    setScanning(false);
+    setAI('找零完成，取餐單 #' + order.ticketNo + ' 已產生，可列印 58mm 出單', 'done');
     showTicketScreen(order);
   }
 
@@ -467,6 +681,7 @@
       if (left <= 0) {
         clearInterval(state.autoReturnTimer);
         closeModal('cashModal');
+        setAI('AI 收銀員待命中，歡迎直接點餐', 'idle');
       }
     }, 1000);
     vibrate([12, 50, 18]);
@@ -578,22 +793,93 @@
     else if (state.activeBackendTab === 'system') box.innerHTML = renderSystemTab();
   }
 
-  function renderDashboardTab() {
+  function buildDailySummary() {
     const today = DB.todayStr();
     const todayOrders = state.orders.filter((o) => o.dateStr === today);
-    const totalRev = todayOrders.reduce((s, o) => s + o.total, 0);
-    const cashRev = todayOrders.filter((o) => o.paymentMethod === 'cash').reduce((s, o) => s + o.total, 0);
-    const mobileRev = totalRev - cashRev;
-
-    // Top 3 bestsellers
-    const counts = {};
+    const totalRev = todayOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const cashOrders = todayOrders.filter((o) => o.paymentMethod === 'cash');
+    const qrOrders = todayOrders.filter((o) => o.paymentMethod !== 'cash');
+    const cashRev = cashOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    const qrRev = totalRev - cashRev;
+    const cashIn = cashOrders.reduce((sum, o) => sum + (Number(o.inserted) || Number(o.total) || 0), 0);
+    const changeOut = cashOrders.reduce((sum, o) => sum + (Number(o.change) || 0), 0);
+    const changeByDenom = {};
+    cashOrders.forEach((o) => {
+      Object.keys(o.changeBreakdown || {}).forEach((d) => {
+        changeByDenom[d] = (changeByDenom[d] || 0) + (Number(o.changeBreakdown[d]) || 0);
+      });
+    });
+    const rank = {};
     todayOrders.forEach((o) => (o.items || []).forEach((it) => {
-      counts[it.name] = (counts[it.name] || 0) + it.qty;
+      const r = rank[it.name] || (rank[it.name] = { name: it.name, qty: 0, amount: 0 });
+      r.qty += Number(it.qty) || 0;
+      r.amount += (Number(it.price) || 0) * (Number(it.qty) || 0);
     }));
-    const top3 = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    const topHtml = top3.length
-      ? top3.map((e, i) => '<span class="badge badge-brand" style="margin-right:6px;">#' + (i + 1) + ' ' + esc(e[0]) + ' ×' + e[1] + '</span>').join('')
-      : '<span style="color:var(--muted);font-size:14px;">尚無今日銷售紀錄</span>';
+    const ranking = Object.values(rank).sort((x, y) => y.qty - x.qty || y.amount - x.amount);
+    return {
+      date: today,
+      shopName: state.shopConfig.shopName,
+      orderCount: todayOrders.length,
+      totalRevenue: totalRev,
+      avgOrder: todayOrders.length ? Math.round(totalRev / todayOrders.length) : 0,
+      cash: { count: cashOrders.length, revenue: cashRev, inserted: cashIn, changeOut, net: cashIn - changeOut, changeByDenom },
+      qr: { count: qrOrders.length, revenue: qrRev },
+      ranking,
+      cashboxInventory: Object.assign({}, state.cashboxInventory),
+      orders: todayOrders
+    };
+  }
+
+  function dailySummaryText(d) {
+    const lines = [];
+    lines.push('【' + d.shopName + '】' + d.date + ' 收攤日結');
+    lines.push('總單數：' + d.orderCount + ' 單');
+    lines.push('總營收：' + fmtMoney(d.totalRevenue));
+    lines.push('平均客單價：' + fmtMoney(d.avgOrder));
+    lines.push('現金單：' + d.cash.count + ' 單・' + fmtMoney(d.cash.revenue));
+    lines.push('線上 QR 單：' + d.qr.count + ' 單・' + fmtMoney(d.qr.revenue));
+    lines.push('—— 現金流對帳 ——');
+    lines.push('收進現金：' + fmtMoney(d.cash.inserted));
+    lines.push('自動找零吐出：' + fmtMoney(d.cash.changeOut));
+    lines.push('櫃內淨增現金：' + fmtMoney(d.cash.net));
+    const inv = d.cashboxInventory;
+    lines.push('零錢庫存：100元 ' + (inv[100] || 0) + ' 張／50元 ' + (inv[50] || 0) + ' 枚／10元 ' + (inv[10] || 0) + ' 枚／5元 ' + (inv[5] || 0) + ' 枚／1元 ' + (inv[1] || 0) + ' 枚');
+    lines.push('—— 熱賣排行 ——');
+    if (!d.ranking.length) lines.push('（今日尚無銷售）');
+    d.ranking.slice(0, 10).forEach((r, i) => lines.push((i + 1) + '. ' + shortName(r.name) + ' ×' + r.qty + '・' + fmtMoney(r.amount)));
+    return lines.join('\n');
+  }
+
+  function renderDashboardTab() {
+    const d = buildDailySummary();
+    const todayOrders = d.orders;
+    const inv = state.cashboxInventory;
+    const tier = state.shopConfig.machineTier;
+    const thresholds = { 100: 5, 50: 10, 10: 20, 5: 10, 1: 15 };
+    const cashPct = d.totalRevenue ? Math.round(d.cash.revenue / d.totalRevenue * 100) : 0;
+
+    const coinCells = [100, 50, 10].map((dn) => {
+      const cnt = Number(inv[dn]) || 0;
+      const na = dn === 100 && tier === 'standard';
+      const low = !na && cnt < thresholds[dn];
+      return '<div class="coin-cell' + (low ? ' low' : '') + '">' +
+        '<div class="d">' + dn + ' 元' + (dn === 100 ? '鈔' : '硬幣') + '</div>' +
+        '<div class="n">' + (na ? '—' : cnt) + '</div>' +
+        '<div class="w">' + (na ? '<span style="color:var(--muted);">標準版不退百鈔</span>' : (low ? '⚠️ 應補 ' + (thresholds[dn] - cnt) + (dn === 100 ? ' 張' : ' 枚') : '')) + '</div>' +
+      '</div>';
+    }).join('');
+    const smallLow = [5, 1].filter((dn) => (Number(inv[dn]) || 0) < thresholds[dn]).map((dn) => dn + ' 元剩 ' + (Number(inv[dn]) || 0) + ' 枚');
+
+    const maxQty = d.ranking.length ? d.ranking[0].qty : 1;
+    const rankHtml = d.ranking.length
+      ? d.ranking.slice(0, 8).map((r, i) =>
+        '<div class="rank-row' + (i === 0 ? ' top' : '') + '">' +
+          '<span class="rank-no">' + (i + 1) + '</span>' +
+          '<div><div class="rank-name"><span>' + esc(r.name) + '</span><span style="color:var(--muted);">×' + r.qty + '</span></div>' +
+          '<div class="rank-bar"><div class="rank-fill" style="width:' + Math.max(6, Math.round(r.qty / maxQty * 100)) + '%;animation-delay:' + i * 60 + 'ms"></div></div></div>' +
+          '<strong style="color:var(--brand);font-size:16px;">' + fmtMoney(r.amount) + '</strong>' +
+        '</div>').join('')
+      : '<div class="cart-empty" style="padding:18px;">今日尚無銷售紀錄</div>';
 
     const ordersHtml = todayOrders.length
       ? todayOrders.slice(0, 30).map((o) => {
@@ -613,17 +899,40 @@
         }).join('')
       : '<div class="cart-empty">今日還沒有訂單，回到點餐主頁試試模擬投幣找零吧！</div>';
 
-    return '<div class="kpi-grid">' +
-        '<div class="kpi-card accent"><div class="k">今日總營收</div><div class="v">' + fmtMoney(totalRev) + '</div></div>' +
-        '<div class="kpi-card"><div class="k">今日總單數</div><div class="v">' + todayOrders.length + ' 單</div></div>' +
-        '<div class="kpi-card green"><div class="k">現金自動找零</div><div class="v">' + fmtMoney(cashRev) + '</div></div>' +
-        '<div class="kpi-card"><div class="k">行動支付</div><div class="v">' + fmtMoney(mobileRev) + '</div></div>' +
+    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">' +
+        '<h4 style="margin:0;font-size:19px;">🧾 收攤日結與現金對帳 <span style="font-size:13px;color:var(--muted);font-weight:700;">' + esc(d.date) + '</span></h4>' +
       '</div>' +
-      '<div style="margin-bottom:14px;"><strong>🏆 今日熱賣 Top 3：</strong>' + topHtml + '</div>' +
+      '<div class="kpi-grid five">' +
+        '<div class="kpi-card"><div class="k">今日總單數</div><div class="v">' + d.orderCount + ' 單</div></div>' +
+        '<div class="kpi-card accent"><div class="k">今日總營收</div><div class="v">' + fmtMoney(d.totalRevenue) + '</div></div>' +
+        '<div class="kpi-card"><div class="k">平均客單價</div><div class="v">' + fmtMoney(d.avgOrder) + '</div></div>' +
+        '<div class="kpi-card green"><div class="k">💵 現金單（' + d.cash.count + ' 單）</div><div class="v">' + fmtMoney(d.cash.revenue) + '</div></div>' +
+        '<div class="kpi-card"><div class="k">📱 線上 QR 單（' + d.qr.count + ' 單）</div><div class="v" style="color:var(--cyan);">' + fmtMoney(d.qr.revenue) + '</div></div>' +
+      '</div>' +
+      '<div class="settle-grid">' +
+        '<div class="settle-card">' +
+          '<h4>💰 現金流對帳</h4>' +
+          '<div class="settle-line"><span>今日收進現金總額</span><strong>' + fmtMoney(d.cash.inserted) + '</strong></div>' +
+          '<div class="settle-line"><span>自動找零吐出總額</span><strong>−' + fmtMoney(d.cash.changeOut) + '</strong></div>' +
+          '<div class="settle-line net"><span>櫃內淨增現金</span><strong>' + fmtMoney(d.cash.net) + '</strong></div>' +
+          '<div class="split-bar" aria-hidden="true"><div class="cash" style="width:' + cashPct + '%"></div><div class="qr" style="width:' + (d.totalRevenue ? 100 - cashPct : 0) + '%"></div></div>' +
+          '<div class="split-legend"><span><i class="dot" style="background:var(--green)"></i>現金 ' + cashPct + '%</span><span><i class="dot" style="background:var(--cyan)"></i>線上 QR ' + (d.totalRevenue ? 100 - cashPct : 0) + '%</span></div>' +
+          '<h4 style="margin-top:14px;">🪙 目前零錢庫存</h4>' +
+          '<div class="coin-grid">' + coinCells + '</div>' +
+          (smallLow.length ? '<div style="font-size:13px;font-weight:800;color:var(--danger);margin-top:8px;">⚠️ ' + smallLow.join('、') + '，建議補幣</div>' : '') +
+        '</div>' +
+        '<div class="settle-card">' +
+          '<h4>🏆 熱賣品項排行榜</h4>' +
+          rankHtml +
+        '</div>' +
+      '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">' +
-        '<button id="btnExportCsv" class="btn-sm green" type="button">📥 匯出今日 CSV 帳目</button>' +
+        '<button id="btnExportDailyJson" class="btn-sm primary" type="button">📤 匯出今日日結摘要（JSON）</button>' +
+        '<button id="btnCopyDailyText" class="btn-sm green" type="button">📋 複製純文字帳單（貼到 LINE）</button>' +
+        '<button id="btnExportCsv" class="btn-sm" type="button">📥 匯出今日 CSV 帳目</button>' +
         '<button id="btnResetDay" class="btn-sm danger" type="button">🧹 日結歸零（清空訂單與取餐號）</button>' +
       '</div>' +
+      '<textarea id="dailyTextPreview" readonly style="display:none;width:100%;min-height:160px;border-radius:12px;border:1.5px solid var(--border);background:var(--surface-2);padding:10px;font-size:14px;margin-bottom:14px;"></textarea>' +
       '<h4 style="margin:0 0 8px;">📜 今日訂單明細</h4>' +
       ordersHtml;
   }
@@ -683,25 +992,100 @@
       rows;
   }
 
+  function draftFromItem(item) {
+    if (!item) {
+      return [
+        { group: '辣度', multi: false, required: true, choices: [{ label: '不辣', price: 0 }, { label: '小辣', price: 0 }, { label: '中辣', price: 0 }, { label: '大辣', price: 0 }], default: '小辣' },
+        { group: '加料', multi: true, required: false, choices: [{ label: '加起司', price: 15 }, { label: '加蛋', price: 15 }, { label: '加蒜酥', price: 10 }] }
+      ];
+    }
+    return normGroups(item).map((g) => ({ group: g.group, multi: g.multi, required: g.required, choices: g.choices.map((c) => ({ label: c.label, price: c.price })), default: g.default }));
+  }
+
+  function ensureDraft(editing) {
+    const key = editing ? editing.id : '__new__';
+    if (state.draftForId !== key || !state.draftOptions) {
+      state.draftForId = key;
+      state.draftOptions = draftFromItem(editing);
+    }
+    return state.draftOptions;
+  }
+
+  function renderModifierEditor(editing) {
+    const draft = ensureDraft(editing);
+    const groupsHtml = draft.map((g, gi) =>
+      '<div class="mod-group">' +
+        '<div class="mod-group-head">' +
+          '<input type="text" maxlength="12" data-mg-name="' + gi + '" value="' + esc(g.group) + '" placeholder="群組名稱，例如：辣度" aria-label="群組名稱" style="flex:1;min-width:120px;">' +
+          '<div class="mod-seg" role="group" aria-label="選擇方式">' +
+            '<button type="button" class="' + (!g.multi ? 'active' : '') + '" data-mg-type="' + gi + '" data-val="single">擇 1</button>' +
+            '<button type="button" class="' + (g.multi ? 'active' : '') + '" data-mg-type="' + gi + '" data-val="multi">可複選</button>' +
+          '</div>' +
+          (!g.multi ? '<label class="mod-check"><input type="checkbox" data-mg-req="' + gi + '"' + (g.required ? ' checked' : '') + '> 必選</label>' : '') +
+          '<button class="btn-sm danger" type="button" data-mg-del="' + gi + '">刪除群組</button>' +
+        '</div>' +
+        g.choices.map((c, ci) =>
+          '<div class="mod-choice">' +
+            '<input type="text" maxlength="16" data-mc-label="' + gi + ':' + ci + '" value="' + esc(c.label) + '" placeholder="選項，例如：加起司" aria-label="選項名稱" style="flex:1;min-width:120px;">' +
+            '<span style="font-weight:800;font-size:14px;color:var(--muted);">加價 NT$</span>' +
+            '<input type="number" min="0" inputmode="numeric" data-mc-price="' + gi + ':' + ci + '" value="' + (c.price || 0) + '" aria-label="加價金額" style="width:84px;">' +
+            (!g.multi ? '<label class="mod-check"><input type="radio" name="mgdef' + gi + '" data-mc-default="' + gi + ':' + ci + '"' + (g.default === c.label ? ' checked' : '') + '> 預設</label>' : '') +
+            '<button class="btn-sm danger" type="button" data-mc-del="' + gi + ':' + ci + '">✕</button>' +
+          '</div>').join('') +
+        '<button class="btn-sm" type="button" data-mc-add="' + gi + '">＋ 新增選項</button>' +
+      '</div>').join('');
+    return '<div class="mod-editor">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<strong style="font-size:16px;">🌶️ 客製選項（加辣／加料／份量）' + (editing ? '：' + esc(editing.name) : '：新品項') + '</strong>' +
+        '<button id="btnAddModGroup" class="btn-sm primary" type="button">＋ 新增客製群組</button>' +
+      '</div>' +
+      '<div style="font-size:13px;color:var(--muted);margin-bottom:10px;">「擇 1」適合辣度、甜度、份量；「可複選」適合加料。加價填 0 代表不加錢。修改後請按上方「' + (editing ? '💾 更新品項' : '➕ 加入菜單') + '」儲存。</div>' +
+      (groupsHtml || '<div style="font-size:14px;color:var(--muted);padding:8px 0;">目前沒有客製選項，客人點這道菜會直接加入購物車。</div>') +
+    '</div>';
+  }
+
+  function draftToOptions() {
+    return (state.draftOptions || []).map((g) => {
+      const choices = g.choices.filter((c) => String(c.label || '').trim()).map((c) => {
+        const label = String(c.label).trim();
+        const price = Math.max(0, Math.round(Number(c.price) || 0));
+        return price > 0 ? { label, price } : label;
+      });
+      const out = { group: String(g.group || '').trim() || '客製', choices };
+      if (g.multi) out.type = 'multi';
+      else { out.type = 'single'; out.required = !!g.required; }
+      if (!g.multi) {
+        const labels = choices.map((c) => (typeof c === 'object' ? c.label : c));
+        out.default = labels.includes(g.default) ? g.default : labels[0];
+      }
+      return out;
+    }).filter((g) => g.choices.length);
+  }
+
   function renderMenuTab() {
     const cfg = state.shopConfig;
     const editing = state.editingMenuId ? state.menuItems.find((m) => m.id === state.editingMenuId) : null;
 
-    const menuRows = state.menuItems.map((m) =>
-      '<div class="admin-menu-row">' +
+    const soldCount = state.menuItems.filter((m) => m.soldOut).length;
+    const menuRows = state.menuItems.map((m) => {
+      const gc = normGroups(m).length;
+      return '<div class="admin-menu-row' + (m.soldOut ? ' is-sold' : '') + '">' +
         '<div>' +
           '<strong>' + esc(m.emoji || '🍢') + ' ' + esc(m.name) + '</strong> ' +
           '<span class="badge badge-brand">$' + m.price + '</span> ' +
-          '<span style="font-size:12px;color:var(--muted);">' + esc(m.category) + '</span>' +
+          '<span style="font-size:12px;color:var(--muted);">' + esc(m.category) + '</span> ' +
+          '<span class="badge" style="background:var(--cyan-soft);color:var(--cyan);">客製 ' + gc + ' 組</span>' +
           (m.soldOut ? ' <span class="badge badge-danger">今日售完</span>' : '') +
         '</div>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
-          '<button class="btn-sm' + (m.soldOut ? ' green' : '') + '" type="button" data-toggle-sold="' + esc(m.id) + '">' + (m.soldOut ? '恢復供應' : '今日售完') + '</button>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+          '<button class="sold-switch ' + (m.soldOut ? 'off' : 'on') + '" type="button" role="switch" aria-checked="' + (!m.soldOut) + '" data-toggle-sold="' + esc(m.id) + '" aria-label="' + esc(m.name) + '：' + (m.soldOut ? '今日售完，點擊恢復供應' : '供應中，點擊設為今日售完') + '">' +
+            '<span class="knob-track" aria-hidden="true"></span><span>' + (m.soldOut ? '今日售完' : '供應中') + '</span>' +
+          '</button>' +
           '<button class="btn-sm" type="button" data-edit-item="' + esc(m.id) + '">✏️ 編輯</button>' +
           '<button class="btn-sm danger" type="button" data-del-item="' + esc(m.id) + '">刪除</button>' +
         '</div>' +
-      '</div>'
-    ).join('');
+      '</div>';
+    }).join('');
 
     return '<h4 style="margin:0 0 10px;">🏪 店鋪基本設定</h4>' +
       '<div class="form-grid">' +
@@ -729,7 +1113,12 @@
         '<button id="btnSaveItem" class="btn-sm green" type="button">' + (editing ? '💾 更新品項' : '➕ 加入菜單') + '</button>' +
         (editing ? '<button id="btnCancelEditItem" class="btn-sm" type="button">取消編輯</button>' : '') +
       '</div>' +
-      '<h4 style="margin:0 0 8px;">📋 現有菜單（共 ' + state.menuItems.length + ' 項）</h4>' +
+      renderModifierEditor(editing) +
+      '<div class="sold-toolbar">' +
+        '<h4 style="margin:0;">📋 現有菜單（共 ' + state.menuItems.length + ' 項' + (soldCount ? '・今日售完 ' + soldCount + ' 項' : '') + '）</h4>' +
+        '<button id="btnRestoreAllSold" class="btn-sm green" type="button"' + (soldCount ? '' : ' disabled') + '>🔄 全部恢復供應</button>' +
+      '</div>' +
+      '<div style="font-size:13px;color:var(--muted);margin-bottom:8px;">每道菜旁邊的開關按一下就能切換「供應中／今日售完」；售完的菜前台會變灰鎖住，資料與照片都保留，隔天開攤按「全部恢復供應」即可。</div>' +
       menuRows;
   }
 
@@ -854,10 +1243,16 @@
     $('btnConfirmOpt').addEventListener('click', () => {
       const item = state.selectedItemForOpt;
       if (!item) return;
-      const parts = Object.values(state.selectedOpts).filter(Boolean);
+      const mods = collectOptSelection();
+      const unit = optUnitPrice();
       const custom = ($('optCustomNote').value || '').trim();
+      const parts = mods.map((m) => m.label + (m.price > 0 ? ' +NT$' + m.price : ''));
       if (custom) parts.push(custom);
-      addToCart(item, parts.join('／'));
+      const before = state.cart.length;
+      addToCart(item, parts.join('／'), unit, mods);
+      const line = state.cart.find((c) => c.key === item.id + '::' + parts.join('／'));
+      if (line && custom) line.customNote = custom;
+      renderCart();
       closeModal('optModal');
     });
 
@@ -892,6 +1287,7 @@
       try {
         const order = await finalizeOrder(state.activeQrTab, cartTotal(), 0, {});
         audio.playSuccess();
+        setAI('行動支付收款完成，取餐單 #' + order.ticketNo + ' 已產生', 'done');
         closeModal('mobilePayModal');
         state.cashSession = { total: order.total, inserted: order.total, dispensing: false, completedOrder: order };
         setTimeout(() => {
@@ -905,8 +1301,22 @@
     });
 
     // Delegated clicks
+    D.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const card = e.target && e.target.classList && e.target.classList.contains('menu-card') ? e.target : null;
+      if (card && card.dataset.add) {
+        e.preventDefault();
+        const item = state.menuItems.find((m) => m.id === card.dataset.add);
+        if (item && !item.soldOut) openOptionModal(item);
+      }
+    });
+
     D.addEventListener('click', async (e) => {
-      const t = e.target.closest('button');
+      let t = e.target.closest('button');
+      if (!t) {
+        const card = e.target.closest('.menu-card[data-add]');
+        if (card) t = card;
+      }
       if (!t) return;
 
       if (t.dataset.close) { closeModal(t.dataset.close); return; }
@@ -915,7 +1325,7 @@
         state.lastOrder.items.forEach((it) => {
           const live = state.menuItems.find((m) => m.id === it.id && !m.soldOut);
           if (live) {
-            for (let i = 0; i < (it.qty || 1); i++) addToCart(live, it.note || '');
+            for (let i = 0; i < (it.qty || 1); i++) addToCart(live, it.note || '', it.price, it.mods);
           }
         });
         showToast('⚡ 已為您帶入上次點餐內容！');
@@ -924,12 +1334,21 @@
       if (t.dataset.add) {
         const item = state.menuItems.find((m) => m.id === t.dataset.add);
         if (item && !item.soldOut) openOptionModal(item);
+        else if (item && item.soldOut) { showToast(shortName(item.name) + ' 今日售完，請選其他品項'); setAI('「' + shortName(item.name) + '」今日售完了，幫您看看其他品項', 'warn', 4000); }
         return;
       }
       if (t.dataset.qtyMinus) { updateCartQty(t.dataset.qtyMinus, -1); return; }
       if (t.dataset.qtyPlus) { updateCartQty(t.dataset.qtyPlus, 1); return; }
       if (t.dataset.optgroup) {
-        state.selectedOpts[t.dataset.optgroup] = t.dataset.optval;
+        const g = t.dataset.optgroup;
+        if (t.dataset.optmulti === '1') {
+          const arr = Array.isArray(state.selectedOpts[g]) ? state.selectedOpts[g].slice() : [];
+          const i = arr.indexOf(t.dataset.optval);
+          if (i >= 0) arr.splice(i, 1); else arr.push(t.dataset.optval);
+          state.selectedOpts[g] = arr;
+        } else {
+          state.selectedOpts[g] = t.dataset.optval;
+        }
         renderOptGroups();
         return;
       }
@@ -1021,19 +1440,107 @@
           renderMenu();
           renderBackend();
           showToast(item.name + (item.soldOut ? ' 已設為今日售完' : ' 已恢復供應'));
+          setAI('老闆已將「' + shortName(item.name) + '」' + (item.soldOut ? '設為今日售完' : '恢復供應'), item.soldOut ? 'warn' : 'done', 5000);
         }
         return;
       }
       if (t.dataset.editItem) {
         state.editingMenuId = t.dataset.editItem;
+        state.draftForId = null;
         renderBackend();
+        const ed = D.querySelector('.mod-editor');
+        if (ed) ed.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
         return;
       }
       if (t.id === 'btnCancelEditItem') {
         state.editingMenuId = null;
+        state.draftForId = null;
         renderBackend();
         return;
       }
+      if (t.id === 'btnRestoreAllSold') {
+        let n = 0;
+        state.menuItems.forEach((m) => { if (m.soldOut) { m.soldOut = false; n++; } });
+        await DB.saveMenuItems(state.menuItems);
+        renderMenu();
+        renderBackend();
+        showToast('已全部恢復供應（' + n + ' 項）');
+        return;
+      }
+
+      // v2：客製群組編輯器
+      if (t.id === 'btnAddModGroup') {
+        ensureDraft(state.editingMenuId ? state.menuItems.find((m) => m.id === state.editingMenuId) : null);
+        state.draftOptions.push({ group: '新群組', multi: false, required: false, choices: [{ label: '選項一', price: 0 }], default: '選項一' });
+        renderBackend();
+        return;
+      }
+      if (t.dataset.mgDel != null) {
+        state.draftOptions.splice(Number(t.dataset.mgDel), 1);
+        renderBackend();
+        return;
+      }
+      if (t.dataset.mgType != null) {
+        const g = state.draftOptions[Number(t.dataset.mgType)];
+        if (g) { g.multi = t.dataset.val === 'multi'; if (g.multi) g.required = false; }
+        renderBackend();
+        return;
+      }
+      if (t.dataset.mcAdd != null) {
+        const g = state.draftOptions[Number(t.dataset.mcAdd)];
+        if (g) g.choices.push({ label: '', price: 0 });
+        renderBackend();
+        return;
+      }
+      if (t.dataset.mcDel != null) {
+        const [gi, ci] = t.dataset.mcDel.split(':').map(Number);
+        if (state.draftOptions[gi]) state.draftOptions[gi].choices.splice(ci, 1);
+        renderBackend();
+        return;
+      }
+
+      if (t.id === 'btnExportDailyJson') {
+        const d = buildDailySummary();
+        const payload = {
+          exportedAt: nowTimeStr(),
+          appVersion: DB.APP_VERSION,
+          date: d.date,
+          shopName: d.shopName,
+          orderCount: d.orderCount,
+          totalRevenue: d.totalRevenue,
+          avgOrder: d.avgOrder,
+          cash: d.cash,
+          qr: d.qr,
+          ranking: d.ranking,
+          cashboxInventory: d.cashboxInventory,
+          summaryText: dailySummaryText(d)
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const a = D.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = '收攤日結_' + d.date + '.json';
+        a.click();
+        showToast('已匯出今日日結摘要 JSON');
+        return;
+      }
+      if (t.id === 'btnCopyDailyText') {
+        const text = dailySummaryText(buildDailySummary());
+        let ok = false;
+        try {
+          if (navigator.clipboard && W.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; }
+        } catch (e) { ok = false; }
+        const ta = $('dailyTextPreview');
+        if (!ok && ta) {
+          ta.style.display = '';
+          ta.value = text;
+          ta.focus();
+          ta.select();
+          try { ok = D.execCommand('copy'); } catch (e) { ok = false; }
+        }
+        showToast(ok ? '📋 已複製今日日結帳單，可直接貼到 LINE' : '請長按下方文字框全選複製');
+        return;
+      }
+
       if (t.dataset.delItem) {
         const item = state.menuItems.find((m) => m.id === t.dataset.delItem);
         if (item && W.confirm('確定要刪除「' + item.name + '」嗎？')) {
@@ -1065,18 +1572,23 @@
           if (target) {
             target.name = name; target.category = category; target.price = price; target.emoji = emoji; target.desc = desc;
             if (imageData) target.image = imageData;
+            if (state.draftOptions) target.options = draftToOptions();
           }
           state.editingMenuId = null;
+          state.draftForId = null;
+          state.shopConfig.isSampleData = false;
+          await DB.saveShopConfig(state.shopConfig);
           showToast('已更新品項：' + name);
         } else {
           state.menuItems.push({
             id: 'item_' + Date.now(),
             name, category, price, emoji, desc,
-            options: [{ group: '辣度', choices: ['不辣', '小辣', '中辣'], default: '不辣' }],
+            options: state.draftOptions ? draftToOptions() : [{ group: '辣度', choices: ['不辣', '小辣', '中辣'], default: '不辣' }],
             soldOut: false,
             image: imageData || ''
           });
           showToast('已新增品項：' + name);
+          state.draftForId = null;
         }
         await DB.saveMenuItems(state.menuItems);
         renderCategories();
@@ -1125,10 +1637,42 @@
       }
     });
 
+    // v2：客製群組編輯器輸入同步到草稿（不重繪，避免注音選字中斷）
+    D.addEventListener('input', (e) => {
+      const el = e.target;
+      if (!el || !el.dataset || !state.draftOptions) return;
+      if (el.dataset.mgName != null) {
+        const g = state.draftOptions[Number(el.dataset.mgName)];
+        if (g) g.group = el.value;
+      } else if (el.dataset.mcLabel != null) {
+        const [gi, ci] = el.dataset.mcLabel.split(':').map(Number);
+        const g = state.draftOptions[gi];
+        if (g && g.choices[ci]) {
+          if (g.default === g.choices[ci].label) g.default = el.value;
+          g.choices[ci].label = el.value;
+        }
+      } else if (el.dataset.mcPrice != null) {
+        const [gi, ci] = el.dataset.mcPrice.split(':').map(Number);
+        const g = state.draftOptions[gi];
+        if (g && g.choices[ci]) g.choices[ci].price = Math.max(0, Math.round(Number(el.value) || 0));
+      }
+    });
+
     // Delegated change events (selects, file uploads, inventory inputs)
     D.addEventListener('change', async (e) => {
       const el = e.target;
       if (!el) return;
+      if (el.dataset && state.draftOptions && el.dataset.mgReq != null) {
+        const g = state.draftOptions[Number(el.dataset.mgReq)];
+        if (g) g.required = el.checked;
+        return;
+      }
+      if (el.dataset && state.draftOptions && el.dataset.mcDefault != null) {
+        const [gi, ci] = el.dataset.mcDefault.split(':').map(Number);
+        const g = state.draftOptions[gi];
+        if (g && g.choices[ci]) g.default = g.choices[ci].label;
+        return;
+      }
       if (el.id === 'selMachineTier') {
         state.shopConfig.machineTier = el.value;
         await DB.saveShopConfig(state.shopConfig);

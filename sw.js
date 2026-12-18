@@ -1,10 +1,11 @@
 /* 宇智速・夜市點餐自動找零系統 Service Worker（離線優先＋Wi-Fi 安全更新） */
-const CACHE_NAME = 'yzsu-cashpos-v1.0.0';
+const CACHE_NAME = 'yzsu-cashpos-v2.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './print.html',
   './style.css',
+  './v2.css',
   './db.js',
   './cashbox-hal.js',
   './app.js',
